@@ -17,8 +17,10 @@
 #          (covers the case where a custom slash command is expanded before the
 #          hook sees it).
 #
-#          Also clears the shared default.draft fallback and sweeps stale
-#          verified-import exemption sentinels (unchanged from v5).
+#          9.16.1: the sentinel is keyed by the payload's session_id; this hook
+#          clears only its own session's sentinel (default.draft only when no
+#          session id exists), so concurrent sessions do not cut each other's
+#          /draft short. Also sweeps stale verified-import exemption sentinels.
 #
 # Stdin:   UserPromptSubmit event JSON (contains a `prompt` field).
 # Exit:    0 always.
@@ -40,39 +42,55 @@ if [ ! -t 0 ]; then
   PAYLOAD="$(cat 2>/dev/null || true)"
 fi
 
+# --- Parse the payload ONCE: session id + draft decision ---------------------
+# 9.16.1: the sentinel is keyed by the payload's `session_id`, so one session's
+# prompt no longer clears another session's /draft. Python prints two lines:
+# the (sanitized) session id, or empty; then "draft" or "nodraft". jq is not
+# guaranteed on Windows, hence Python.
+PARSED=""
+if [ -n "$PAYLOAD" ]; then
+  PARSED="$(printf '%s' "$PAYLOAD" | python -c '
+import sys, json, re
+sid, draft = "", "nodraft"
+try:
+    d = json.load(sys.stdin) or {}
+    s = d.get("session_id", "")
+    # Only a path-safe id is used as a file name; anything else falls back.
+    if isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", s):
+        sid = s
+    p = d.get("prompt", "")
+    if isinstance(p, str):
+        t = p.lstrip()
+        # Leading /draft or /tc draft (the literal-command case), or the
+        # draft-request marker embedded in commands/draft.md (the
+        # expanded-command case).
+        if re.match(r"/draft(\b|$)", t) or re.match(r"/tc\s+draft(\b|$)", t) \
+                or ("TC-DRAFT-REQUEST" in p):
+            draft = "draft"
+except Exception:
+    pass
+print(sid)
+print(draft)
+' 2>/dev/null | tr -d '\r' || true)"
+fi
+PAYLOAD_SID="$(printf '%s\n' "$PARSED" | sed -n '1p')"
+PAYLOAD_DRAFT="$(printf '%s\n' "$PARSED" | sed -n '2p')"
+if [ -n "$PAYLOAD_SID" ]; then
+  export TC_PAYLOAD_SESSION_ID="$PAYLOAD_SID"
+fi
+
 # --- Always clear first (the "one user turn" /draft semantic) ---------------
+# Only THIS session's own sentinel; the shared default.draft only when the id
+# resolves to "default" (no payload session id), where the two paths coincide.
 SENTINEL="$(tc_sentinel_path_draft 2>/dev/null || true)"
 if [ -n "$SENTINEL" ]; then
   rm -f "$SENTINEL" 2>/dev/null || true
 fi
-SENTINEL_DEFAULT="$(tc_sentinel_path_draft_default 2>/dev/null || true)"
-if [ -n "$SENTINEL_DEFAULT" ] && [ "$SENTINEL_DEFAULT" != "$SENTINEL" ]; then
-  rm -f "$SENTINEL_DEFAULT" 2>/dev/null || true
-fi
 
-# --- Detect a human draft request, then (only then) write the sentinel ------
-# Parse `.prompt` from the JSON payload and classify in Python (reliable JSON +
-# regex; jq is not guaranteed on Windows). Exit 0 => draft requested.
-if [ -n "$PAYLOAD" ]; then
-  if printf '%s' "$PAYLOAD" | python -c '
-import sys, json, re
-try:
-    p = (json.load(sys.stdin) or {}).get("prompt", "")
-except Exception:
-    sys.exit(1)
-if not isinstance(p, str):
-    sys.exit(1)
-s = p.lstrip()
-# Leading /draft or /tc draft (the literal-command case), or the draft-request
-# marker embedded in commands/draft.md (the expanded-command case).
-if re.match(r"/draft(\b|$)", s) or re.match(r"/tc\s+draft(\b|$)", s) \
-        or ("TC-DRAFT-REQUEST" in p):
-    sys.exit(0)
-sys.exit(1)
-' 2>/dev/null; then
-    if tc_write_draft_sentinel 2>/dev/null; then
-      tc_log "user-prompt-submit.sh: authorized /draft sentinel written (human request)"
-    fi
+# --- Write the sentinel only for a human draft request ----------------------
+if [ "$PAYLOAD_DRAFT" = "draft" ]; then
+  if tc_write_draft_sentinel 2>/dev/null; then
+    tc_log "user-prompt-submit.sh: authorized /draft sentinel written (human request)"
   fi
 fi
 

@@ -881,15 +881,18 @@ marks are never altered.
 
 - **Windows `/draft` sentinel (concurrency).** `/draft` writes a sentinel via
   the skill's own bash (`lib/draft-on.sh`), so activation no longer depends on
-  a user-supplied shell snippet. When `$CLAUDE_SESSION_ID` is unset (common on
-  Windows / cross-shell), it falls back to a shared `state/default.draft`
-  sentinel; both the activation gate and the clearing hooks (UserPromptSubmit,
-  SessionStart TTL) honor that path in addition to the session-specific one.
-  **Limitation:** `default.draft` is shared across any concurrent sessions
-  that also lack a distinct `$CLAUDE_SESSION_ID` — in that rare case one
-  session's `/draft` suspends tracking for the others until the next user turn
-  clears it (or the 1-hour SessionStart TTL sweep removes a stale sentinel).
-  Sessions that expose a distinct session id are unaffected.
+  a user-supplied shell snippet. Since 9.16.1 the sentinel is keyed by the
+  `session_id` in the hook payload (UserPromptSubmit and PreToolUse both receive
+  it), so on Windows, where `$CLAUDE_SESSION_ID` is unset, concurrent sessions
+  each have their own `state/<session-id>.draft`: one session's prompt clears
+  only its own sentinel, and its `/draft` suspends tracking only for itself.
+  The shared `state/default.draft` is used only when no session id exists at all
+  (a manual or fixture run with no payload), and is then both honored and
+  cleared by the hooks. **Limitation:** in that no-id case the sentinel is
+  shared by any concurrent no-id callers until the next user turn clears it (or
+  the 1-hour SessionStart TTL sweep removes a stale one). `/tc status`, run from
+  a slash command, has no payload and so reports only the `default` or
+  `$CLAUDE_SESSION_ID` sentinel.
 - **New Markdown/Quarto block-level elements.** Adding a brand-new heading,
   fenced code block, or `:::` div in a `.md`/`.qmd` file uses the block-sibling
   form (§6), not inline wrapping or `/draft`. (A brand-new LaTeX block is

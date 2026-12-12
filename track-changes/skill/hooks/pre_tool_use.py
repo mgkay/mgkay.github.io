@@ -13,6 +13,7 @@ Exit codes:
 import os
 import sys
 import json
+import re as _re_sid
 import time
 
 # Make the lib directory importable.
@@ -544,6 +545,10 @@ def main():
     payload = _read_payload()
     if payload is None:
         return 0
+    # 9.16.1: key the /draft sentinel by the payload's session id.
+    _sid = payload.get('session_id')
+    if isinstance(_sid, str) and _re_sid.fullmatch(r'[A-Za-z0-9._-]{1,128}', _sid):
+        os.environ['TC_PAYLOAD_SESSION_ID'] = _sid
     tool_name = (payload.get('tool_name') or '').strip()
     if tool_name not in ('Write', 'Edit', 'MultiEdit'):
         return 0

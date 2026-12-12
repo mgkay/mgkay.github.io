@@ -1,5 +1,21 @@
-9.16.0
-2026-10-05
+9.16.1
+2026-12-12
+track-changes v9.16.1 -- A /draft IS NO LONGER CUT SHORT BY ANOTHER SESSION'S PROMPT.
+- WHY: with CLAUDE_SESSION_ID unset (always, on Windows) the /draft sentinel was the
+  shared state/default.draft, and user-prompt-submit.sh deleted it on EVERY session's
+  prompt. With several sessions open, the instructor's /draft was cut off mid-turn by
+  another session's prompt (filed 2026-12-05; tc.log: skip (draft), then ACTIVE, BLOCK).
+- THE FIX: the sentinel is keyed by the hook payload's session_id, which Claude Code
+  sends on stdin to both UserPromptSubmit and PreToolUse. Session id resolution is
+  CLAUDE_SESSION_ID, then TC_PAYLOAD_SESSION_ID (exported by the two hooks from the
+  payload), then "default". user-prompt-submit.sh parses session id and draft decision
+  in one Python call and clears only its own session's sentinel; default.draft is
+  cleared and honored only when no session id exists (a manual or fixture run). The
+  v6 user-only guarantee (the authorized marker) is unchanged.
+- KNOWN EDGE: /tc status, run from a slash command, has no payload and reports only
+  default.draft or CLAUDE_SESSION_ID's sentinel; the gate itself is unaffected.
+- No new file, no grammar change, no migration. New Category AM (5 tests), written
+  first and failing on 9.16.0 (3 of 5).
 track-changes v9.16.0 -- MARKS NUMBERED IN READING ORDER: `/tc renumber`.
 - WHY: a mark is numbered highest-plus-one when it is MADE, so numbers record the
   order of work, not of reading. On ISE 754 lecture 3.4 one paragraph carried

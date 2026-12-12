@@ -47,7 +47,11 @@ def tc_state_dir():
 
 
 def tc_session_id():
-    return os.environ.get('CLAUDE_SESSION_ID') or 'default'
+    # 9.16.1: CLAUDE_SESSION_ID, then the hook payload's session_id (set by the
+    # hooks as TC_PAYLOAD_SESSION_ID), then 'default'.
+    return (os.environ.get('CLAUDE_SESSION_ID')
+            or os.environ.get('TC_PAYLOAD_SESSION_ID')
+            or 'default')
 
 
 # v6 Fix B (mechanical user-only /draft): the draft sentinel is honored ONLY if
@@ -72,18 +76,17 @@ def _sentinel_authorized(path):
 def tc_sentinel_active_draft():
     """True if an AUTHORIZED /draft sentinel exists for the current session.
 
-    Honors BOTH the session-specific sentinel (state/<session>.draft) AND the
-    shared fallback (state/default.draft) for the Windows / cross-shell case
-    where $CLAUDE_SESSION_ID is unset. v6: existence alone is insufficient — the
-    sentinel must carry the authorized marker (see DRAFT_AUTH_MARKER).
+    Honors only state/<session>.draft; when the session id resolves to
+    'default' (no payload session id: a manual or fixture run) that is
+    state/default.draft. 9.16.1: default.draft is no longer honored for a
+    session that has its own id, so another session's /draft cannot suspend
+    this one. v6: existence alone is insufficient — the sentinel must carry the
+    authorized marker (see DRAFT_AUTH_MARKER).
     """
     sd = tc_state_dir()
     if not sd:
         return False
-    sid = tc_session_id()
-    if _sentinel_authorized(os.path.join(sd, sid + '.draft')):
-        return True
-    return _sentinel_authorized(os.path.join(sd, 'default.draft'))
+    return _sentinel_authorized(os.path.join(sd, tc_session_id() + '.draft'))
 
 
 def tc_check_yaml_override(file_path):

@@ -32,7 +32,9 @@ set -u
 # default; the SessionStart hook may be enhanced to canonicalize later.
 # ---------------------------------------------------------------------------
 tc_session_id() {
-  printf '%s' "${CLAUDE_SESSION_ID:-default}"
+  # 9.16.1: order is CLAUDE_SESSION_ID, then the hook payload's session_id
+  # (exported as TC_PAYLOAD_SESSION_ID by the hooks), then "default".
+  printf '%s' "${CLAUDE_SESSION_ID:-${TC_PAYLOAD_SESSION_ID:-default}}"
 }
 
 # ---------------------------------------------------------------------------
@@ -75,13 +77,13 @@ tc_sentinel_path() {
   tc_sentinel_path_draft
 }
 
-# Existence check: return 0 if the session .draft sentinel OR the shared
-# default.draft fallback is present (§1 C11 dual-path honoring).
+# Existence check: return 0 if this session's .draft sentinel is present. The
+# shared default.draft is honored ONLY when the session id resolves to
+# "default" (a manual / fixture run with no payload session id), so one
+# session's /draft can no longer suspend tracking for another (9.16.1).
 tc_sentinel_active_draft() {
   local p; p="$(tc_sentinel_path_draft)" || return 2
-  if [ -f "$p" ]; then return 0; fi
-  local d; d="$(tc_sentinel_path_draft_default)" || return 2
-  [ -f "$d" ]
+  [ -f "$p" ]
 }
 
 # Backwards-compatible: tc_sentinel_active == draft sentinel check.
